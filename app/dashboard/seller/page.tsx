@@ -26,6 +26,7 @@ type Product = {
   price: number;
   stock_quantity: number;
   is_active: boolean;
+  image_url?: string;
   created_at: string;
 };
 
@@ -50,6 +51,8 @@ export default function SellerDashboard() {
   const [newTitle, setNewTitle] = useState("");
   const [newPrice, setNewPrice] = useState("");
   const [newStock, setNewStock] = useState("");
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
 
   // 1. Session check on load
@@ -151,7 +154,27 @@ export default function SellerDashboard() {
     e.preventDefault();
     if (!newTitle || !newPrice || !newStock) return;
 
+    setUploadingImage(true);
     try {
+      let uploadedImageUrl = null;
+      if (imageFile) {
+        const fileExt = imageFile.name.split('.').pop();
+        const fileName = `${Math.random().toString(36).substring(7)}.${fileExt}`;
+        const filePath = `${session.user.id}/${fileName}`;
+        
+        const { data: uploadData, error: uploadError } = await supabase.storage
+          .from('product-images')
+          .upload(filePath, imageFile);
+          
+        if (uploadError) throw uploadError;
+        
+        const { data: { publicUrl } } = supabase.storage
+          .from('product-images')
+          .getPublicUrl(filePath);
+          
+        uploadedImageUrl = publicUrl;
+      }
+
       const { error } = await supabase.from("products").insert([
         {
           title: newTitle,
@@ -159,6 +182,7 @@ export default function SellerDashboard() {
           stock_quantity: parseInt(newStock),
           seller_id: session.user.id,
           is_active: true,
+          image_url: uploadedImageUrl,
         },
       ]);
 
@@ -168,12 +192,15 @@ export default function SellerDashboard() {
       setNewTitle("");
       setNewPrice("");
       setNewStock("");
+      setImageFile(null);
       setShowAddForm(false);
       
-      // Force refresh (realtime channel will also handle it natively)
+      // Force refresh
       fetchProducts();
     } catch (err: any) {
       alert("Error adding product: " + err.message);
+    } finally {
+      setUploadingImage(false);
     }
   };
 
@@ -193,6 +220,12 @@ export default function SellerDashboard() {
 
   const handleUpdateStock = async (id: string, currentStock: number, delta: number) => {
     const nextStock = Math.max(0, currentStock + delta);
+    
+    // Optimistic UI state update for instant client-side feedback
+    setProducts((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, stock_quantity: nextStock } : p))
+    );
+
     try {
       const { error } = await supabase
         .from("products")
@@ -201,6 +234,10 @@ export default function SellerDashboard() {
       if (error) throw error;
     } catch (err: any) {
       alert("Error updating stock: " + err.message);
+      // Rollback to previous state on failure
+      setProducts((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, stock_quantity: currentStock } : p))
+      );
     }
   };
 
@@ -426,9 +463,13 @@ export default function SellerDashboard() {
                           {products.slice(0, 4).map((p) => (
                             <tr key={p.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
                               <td className="py-4 font-medium flex items-center gap-3">
-                                <div className="w-8 h-8 rounded bg-white/10 flex items-center justify-center">
-                                  <Package size={14} />
-                                </div>
+                                {p.image_url ? (
+                                  <img src={p.image_url} alt={p.title} className="w-8 h-8 rounded object-cover" />
+                                ) : (
+                                  <div className="w-8 h-8 rounded bg-white/10 flex items-center justify-center">
+                                    <Package size={14} />
+                                  </div>
+                                )}
                                 {p.title}
                               </td>
                               <td className="py-4">
@@ -497,8 +538,31 @@ export default function SellerDashboard() {
                           />
                         </div>
                       </div>
-                      <button type="submit" className="w-full py-2.5 bg-gradient-to-r from-[#7C3AED] to-[#A855F7] text-xs font-bold rounded-xl hover:scale-[1.02] transition">
-                        Insert into Database
+                      <div className="space-y-1">
+                        <label className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">Product Photo</label>
+                        <input 
+                          type="file" 
+                          accept="image/*"
+                          onChange={(e) => {
+                            if (e.target.files && e.target.files.length > 0) {
+                              setImageFile(e.target.files[0]);
+                            }
+                          }}
+                          className="w-full bg-white/5 border border-white/10 rounded-xl py-2 px-3 text-xs focus:outline-none focus:border-[#A855F7] text-gray-400 file:mr-4 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-white/10 file:text-white hover:file:bg-white/20" 
+                        />
+                      </div>
+                      <button 
+                        type="submit" 
+                        disabled={uploadingImage}
+                        className="w-full py-2.5 bg-gradient-to-r from-[#7C3AED] to-[#A855F7] text-xs font-bold rounded-xl hover:scale-[1.02] transition flex items-center justify-center gap-2"
+                      >
+                        {uploadingImage ? (
+                          <>
+                            <Loader2 size={12} className="animate-spin" /> Uploading & Saving...
+                          </>
+                        ) : (
+                          "Insert into Database"
+                        )}
                       </button>
                     </form>
                   </div>
@@ -545,7 +609,16 @@ export default function SellerDashboard() {
                     {products.map((p) => (
                       <tr key={p.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
                         <td className="py-4 text-xs font-mono text-gray-400">{p.id.slice(0, 8)}...</td>
-                        <td className="py-4 font-bold">{p.title}</td>
+                        <td className="py-4 font-bold flex items-center gap-3">
+                          {p.image_url ? (
+                            <img src={p.image_url} alt={p.title} className="w-8 h-8 rounded object-cover" />
+                          ) : (
+                            <div className="w-8 h-8 rounded bg-white/10 flex items-center justify-center">
+                              <Package size={14} />
+                            </div>
+                          )}
+                          {p.title}
+                        </td>
                         <td className="py-4 text-[#00D9FF]">${p.price.toFixed(2)}</td>
                         <td className="py-4">
                           <span className={`px-2 py-1 rounded text-xs font-bold ${p.stock_quantity < 10 ? 'bg-red-500/20 text-red-500' : 'bg-white/10'}`}>

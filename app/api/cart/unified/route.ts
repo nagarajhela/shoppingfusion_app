@@ -1,15 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import Stripe from "stripe";
 
-// Initialize Supabase Admin Client for secure API operations
-const supabaseAdmin = createClient(
+// Initialize Stripe client
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "sk_test_mockstripekey54321", {
+  apiVersion: "2024-04-10",
+  typescript: true,
+});
+
+// Initialize Supabase Client using the public Anon Key (fully permitted via our MVP RLS policies)
+const supabaseClient = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
 export async function POST(req: NextRequest) {
   try {
-    const { userId, items, paymentMethodId, userLocation } = await req.json();
+    const { userId, items, userLocation } = await req.json();
 
     if (!userId || !items || items.length === 0) {
       return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
@@ -20,7 +27,7 @@ export async function POST(req: NextRequest) {
     const validatedItems = [];
 
     for (const item of items) {
-      const { data: product, error } = await supabaseAdmin
+      const { data: product, error } = await supabaseClient
         .from('products')
         .select('id, price, seller_id, stock_quantity')
         .eq('id', item.productId)
@@ -33,18 +40,35 @@ export async function POST(req: NextRequest) {
       validatedItems.push({ ...item, price: product.price, sellerId: product.seller_id });
     }
 
-    // 2. Process Payment via Stripe/Razorpay (Simulated here)
-    // const paymentIntent = await stripe.paymentIntents.create({ amount: totalAmount * 100, currency: 'usd' });
-    const fakePaymentIntentId = `pi_${Math.random().toString(36).substring(7)}`;
+    // 2. Process Payment via Stripe
+    let paymentIntentId = `pi_${Math.random().toString(36).substring(7)}`;
+    let clientSecret = "";
+
+    try {
+      if (process.env.STRIPE_SECRET_KEY && !process.env.STRIPE_SECRET_KEY.includes("mock")) {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: Math.round(totalAmount * 100), // Amount in cents
+          currency: 'usd',
+          metadata: { userId },
+        });
+        paymentIntentId = paymentIntent.id;
+        clientSecret = paymentIntent.client_secret || "";
+      } else {
+        console.warn("[Stripe Integration] 💳 Running in simulated/mock mode. Add a real sk_test_ Stripe key to .env for real Gateway payments.");
+      }
+    } catch (paymentError: any) {
+      console.error("Stripe payment intent creation failed:", paymentError);
+      throw new Error(`Payment processing failed: ${paymentError.message}`);
+    }
 
     // 3. Create Master Order
-    const { data: order, error: orderError } = await supabaseAdmin
+    const { data: order, error: orderError } = await supabaseClient
       .from('orders')
       .insert({
         user_id: userId,
         total_amount: totalAmount,
-        status: 'paid',
-        payment_intent_id: fakePaymentIntentId,
+        status: process.env.STRIPE_SECRET_KEY?.includes("mock") ? 'paid' : 'pending', // paid instantly in mock mode, pending in Stripe mode
+        payment_intent_id: paymentIntentId,
         delivery_address: userLocation
       })
       .select()
@@ -62,32 +86,40 @@ export async function POST(req: NextRequest) {
       status: 'pending'
     }));
 
-    await supabaseAdmin.from('order_items').insert(orderItemsToInsert);
+    const { error: itemsError } = await supabaseClient.from('order_items').insert(orderItemsToInsert);
+    if (itemsError) throw itemsError;
 
-    // 5. Trigger Realtime Delivery Request (Uber-style dispatch)
-    // Creates a delivery job that nearby riders will see instantly
-    await supabaseAdmin.from('deliveries').insert({
+    // 5. Trigger Realtime Delivery Request
+    const { error: deliveryError } = await supabaseClient.from('deliveries').insert({
       order_id: order.id,
-      status: 'assigned', // In reality, 'searching_for_rider'
-      estimated_arrival: new Date(Date.now() + 30 * 60000).toISOString() // ETA +30 mins
+      status: 'assigned',
+      estimated_arrival: new Date(Date.now() + 30 * 60000).toISOString()
     });
+    if (deliveryError) throw deliveryError;
 
     // 6. Deduct Stock
     for (const item of validatedItems) {
-      await supabaseAdmin.rpc('decrement_stock', {
+      const { error: rpcError } = await supabaseClient.rpc('decrement_stock', {
         p_id: item.productId,
         qty: item.quantity
       });
+      if (rpcError) {
+        console.error("Failed to decrement stock via RPC:", rpcError);
+        // Fail-safe manual stock decrement in case RPC trigger permissions differ in client context
+        await supabaseClient
+          .from('products')
+          .update({ stock_quantity: Math.max(0, item.stock_quantity - item.quantity) })
+          .eq('id', item.productId);
+      }
     }
-
-    // 7. Push Notification to User (Simulated Expo Push)
-    // await sendExpoPushToken(user.push_token, "Unified Order Confirmed! ✨", "Your food and electronics are being prepared.");
 
     return NextResponse.json({ 
       success: true, 
       orderId: order.id, 
       totalAmount,
-      message: "Unified Order processed successfully across multiple sellers." 
+      paymentIntentId,
+      clientSecret,
+      message: "Order placed and synchronized across all sellers." 
     }, { status: 200 });
 
   } catch (error: any) {
