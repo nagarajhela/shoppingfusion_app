@@ -1,0 +1,67 @@
+name: Global Production Deployment (ShopFusion OS)
+
+on:
+  push:
+    branches:
+      - main
+
+env:
+  PROJECT_ID: shopfusion-enterprise
+  CLUSTER_NAME: shopfusion-global-k8s
+  CLUSTER_ZONE: global-edge
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v4
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Authenticate to Google Cloud
+      uses: google-github-actions/auth@v2
+      with:
+        credentials_json: ${{ secrets.GCP_CREDENTIALS }}
+
+    - name: Configure Docker for GCP
+      run: gcloud auth configure-docker gcr.io
+
+    - name: Build and Push Web Image
+      uses: docker/build-push-action@v5
+      with:
+        context: .
+        file: ./Dockerfile.web
+        push: true
+        tags: gcr.io/${{ env.PROJECT_ID }}/web:${{ github.sha }},gcr.io/${{ env.PROJECT_ID }}/web:latest
+
+    - name: Deploy to Kubernetes Cluster
+      uses: google-github-actions/get-gke-credentials@v2
+      with:
+        cluster_name: ${{ env.CLUSTER_NAME }}
+        location: ${{ env.CLUSTER_ZONE }}
+
+    - name: Apply Kubernetes Manifests
+      run: |
+        # Replace image tag in deployment manifest with current commit SHA
+        sed -i 's|gcr.io/shopfusion-enterprise/web:v4.0.0|gcr.io/${{ env.PROJECT_ID }}/web:${{ github.sha }}|g' k8s/shopfusion-deployment.yaml
+        kubectl apply -f k8s/shopfusion-deployment.yaml
+        kubectl rollout status deployment/shopfusion-web -n shopfusion-prod --timeout=300s
+
+    - name: Purge Global CDN Cache
+      run: |
+        curl -X POST "https://api.cloudflare.com/client/v4/zones/${{ secrets.CLOUDFLARE_ZONE_ID }}/purge_cache" \
+        -H "Authorization: Bearer ${{ secrets.CLOUDFLARE_API_TOKEN }}" \
+        -H "Content-Type: application/json" \
+        --data '{"purge_everything":true}'
+
+    - name: Notify Slack
+      uses: 8398a7/action-slack@v3
+      with:
+        status: ${{ job.status }}
+        fields: repo,message,commit,author,action,eventName,ref,workflow
+      env:
+        SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      if: always()

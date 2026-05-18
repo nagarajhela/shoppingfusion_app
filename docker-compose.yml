@@ -1,0 +1,101 @@
+version: '3.8'
+
+services:
+  # ----------------------------------------------------
+  # FRONTEND (Next.js App Router)
+  # ----------------------------------------------------
+  web:
+    build: 
+      context: .
+      dockerfile: Dockerfile.web
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_SUPABASE_URL=${SUPABASE_URL}
+      - NEXT_PUBLIC_SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
+    depends_on:
+      - api-gateway
+    networks:
+      - shopfusion-net
+    deploy:
+      replicas: 3
+      update_config:
+        parallelism: 1
+        delay: 10s
+
+  # ----------------------------------------------------
+  # API GATEWAY (NestJS / Node.js)
+  # ----------------------------------------------------
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+    ports:
+      - "4000:4000"
+    environment:
+      - JWT_SECRET=${JWT_SECRET}
+      - REDIS_URL=redis://redis-cache:6379
+    depends_on:
+      - redis-cache
+    networks:
+      - shopfusion-net
+
+  # ----------------------------------------------------
+  # MICROSERVICES
+  # ----------------------------------------------------
+  service-payments:
+    build: ./services/payments
+    environment:
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+      - RAZORPAY_KEY=${RAZORPAY_KEY}
+    networks:
+      - shopfusion-net
+
+  service-ai-recommendations:
+    build: ./services/ai
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - PINECONE_API_KEY=${PINECONE_API_KEY}
+    networks:
+      - shopfusion-net
+      
+  service-delivery-routing:
+    build: ./services/delivery
+    environment:
+      - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY}
+    networks:
+      - shopfusion-net
+
+  # ----------------------------------------------------
+  # INFRASTRUCTURE / CACHE
+  # ----------------------------------------------------
+  redis-cache:
+    image: redis:alpine
+    ports:
+      - "6379:6379"
+    networks:
+      - shopfusion-net
+    command: redis-server --appendonly yes
+
+  # ----------------------------------------------------
+  # MONITORING (Prometheus & Grafana)
+  # ----------------------------------------------------
+  prometheus:
+    image: prom/prometheus
+    volumes:
+      - ./infra/prometheus.yml:/etc/prometheus/prometheus.yml
+    networks:
+      - shopfusion-net
+
+  grafana:
+    image: grafana/grafana
+    ports:
+      - "3001:3000"
+    networks:
+      - shopfusion-net
+    depends_on:
+      - prometheus
+
+networks:
+  shopfusion-net:
+    driver: overlay

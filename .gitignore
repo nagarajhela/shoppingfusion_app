@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+.next/
+out/
+
+# Environment Variables (NEVER commit these)
+.env
+.env.local
+.env.production
+.env.staging
+
+# Build outputs
+*.tsbuildinfo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor files
+.vscode/
+*.swp
+
+# Logs
+*.log
+npm-debug.log*
+
+# Test coverage
+coverage/
+
+# Temp / scratch files
+scratch/
+
+# Supabase local dev
+supabase/.branches
+supabase/.temp
+
+# Portable Git and downloads
+git-portable/
+*.zip

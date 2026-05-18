@@ -1,0 +1,51 @@
+# ==============================================================================
+# SHOPFUSION OS: KUBERNETES ADVANCED SCALING & RELIABILITY
+# ==============================================================================
+
+# 1. Pod Disruption Budget (PDB)
+# Ensures that during cluster upgrades or node draining, at least 80% 
+# of the frontend replicas are always available, guaranteeing high uptime.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: shopfusion-web-pdb
+  namespace: shopfusion-prod
+spec:
+  minAvailable: 80%
+  selector:
+    matchLabels:
+      app: shopfusion-web
+
+---
+# 2. Advanced Deployment with Anti-Affinity
+# Updates the previous deployment to ensure pods are spread across different physical nodes/zones
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shopfusion-web
+  namespace: shopfusion-prod
+spec:
+  template:
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - shopfusion-web
+              topologyKey: kubernetes.io/hostname
+          # Multi-Zone failover protection
+          - weight: 50
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - shopfusion-web
+              topologyKey: topology.kubernetes.io/zone

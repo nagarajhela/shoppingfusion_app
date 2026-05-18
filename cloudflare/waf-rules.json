@@ -1,0 +1,59 @@
+{
+  "description": "ShopFusion OS Global WAF & Zero Trust Configuration",
+  "rules": [
+    {
+      "id": "bot_protection_001",
+      "description": "Enterprise Bot Management - Block highly suspicious traffic from automated tools.",
+      "expression": "(cf.bot_management.score < 30 and http.request.uri.path contains \"/api/\") or (cf.bot_management.verified_bot eq false)",
+      "action": "managed_challenge",
+      "enabled": true
+    },
+    {
+      "id": "ai_abuse_protection_002",
+      "description": "Protect the Universal AI Gateway from prompt injection and token spam.",
+      "expression": "http.request.uri.path contains \"/api/ai/gateway\" and (http.request.body matches \"(?i)(ignore previous instructions|system prompt|bypass)\" or cf.threat_score > 10)",
+      "action": "block",
+      "enabled": true
+    },
+    {
+      "id": "rate_limit_auth_003",
+      "description": "Mitigate credential stuffing and brute force on login endpoints.",
+      "expression": "http.request.uri.path contains \"/auth/login\"",
+      "action": "rate_limit",
+      "action_parameters": {
+        "period": 60,
+        "requests": 5,
+        "mitigation_timeout": 3600
+      },
+      "enabled": true
+    },
+    {
+      "id": "geo_security_004",
+      "description": "Impossible Travel & Suspicious Regional Traffic Block.",
+      "expression": "cf.threat_score > 40 and ip.geoip.country in {\"T1\" \"A1\" \"A2\"}",
+      "action": "block",
+      "enabled": true
+    },
+    {
+      "id": "api_shield_005",
+      "description": "Enforce strict schema validation and prevent OWASP top 10 vectors (SQLi, XSS) at the Edge.",
+      "expression": "(cf.waf.score < 40) or (http.request.uri.path contains \"/api/payments/webhook\" and not http.request.headers[\"stripe-signature\"] matches \"^t=\\d+,v1=[a-f0-9]+$\")",
+      "action": "block",
+      "enabled": true
+    },
+    {
+      "id": "zero_trust_admin_006",
+      "description": "Admin IP Restriction - Only allow Super Admin dashboard access from approved corporate IPs or Zero Trust tunnels.",
+      "expression": "http.request.uri.path contains \"/dashboard/superadmin\" and not ip.src in $corporate_ips",
+      "action": "block",
+      "enabled": true
+    },
+    {
+      "id": "inventory_sniping_007",
+      "description": "Prevent bot scalping on high-demand product checkouts.",
+      "expression": "http.request.uri.path contains \"/api/cart/unified\" and cf.bot_management.score < 50",
+      "action": "managed_challenge",
+      "enabled": true
+    }
+  ]
+}

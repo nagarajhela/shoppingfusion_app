@@ -1,0 +1,107 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shopfusion-web
+  namespace: shopfusion-prod
+  labels:
+    app: shopfusion-web
+    tier: frontend
+spec:
+  replicas: 5
+  selector:
+    matchLabels:
+      app: shopfusion-web
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 25%
+  template:
+    metadata:
+      labels:
+        app: shopfusion-web
+        tier: frontend
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
+    spec:
+      containers:
+      - name: shopfusion-web
+        image: gcr.io/shopfusion-enterprise/web:v4.0.0
+        ports:
+        - containerPort: 3000
+        envFrom:
+        - secretRef:
+            name: shopfusion-secrets
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "1Gi"
+          limits:
+            cpu: "2000m"
+            memory: "4Gi"
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: 3000
+          initialDelaySeconds: 15
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /api/ready
+            port: 3000
+          initialDelaySeconds: 5
+          periodSeconds: 5
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: shopfusion-web-hpa
+  namespace: shopfusion-prod
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: shopfusion-web
+  minReplicas: 5
+  maxReplicas: 100
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shopfusion-global-ingress
+  namespace: shopfusion-prod
+  annotations:
+    kubernetes.io/ingress.class: "nginx"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    # Edge CDN Caching
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_cache edge_cache;
+      proxy_cache_valid 200 1h;
+      proxy_cache_use_stale error timeout http_500 http_502 http_503 http_504;
+spec:
+  tls:
+  - hosts:
+    - shopfusion.com
+    - api.shopfusion.com
+    secretName: shopfusion-tls
+  rules:
+  - host: shopfusion.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: shopfusion-web-svc
+            port:
+              number: 80
